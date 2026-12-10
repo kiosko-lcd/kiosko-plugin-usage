@@ -98,5 +98,5 @@ test('the snapshot keeps up to 48 blocks; usage/blocks shows the last `blocks`',
   assert.deepEqual(seen.map((v) => v.length), [12, 30]);
   assert.equal(seen[0]!.at(-1), 59, 'the most recent ones');
   const src = plugin.sources![0]!;
-  assert.equal(src.minIntervalMs, 60_000, 'ccusage costs seconds of CPU per run');
+  assert.equal(src.minIntervalMs, 15_000, 'a pass costs milliseconds; with engine ccusage it runs at most once a minute (claude-source.test.ts)');
 });

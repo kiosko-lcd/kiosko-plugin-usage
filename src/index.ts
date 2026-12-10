@@ -1,10 +1,11 @@
 /**
  * AI usage from several places, each a source of its own:
  *
- * - `usage/ccusage`: Claude Code, read with `ccusage` from the local logs:
- *   the limit windows of a subscription (or spend against caps on the
- *   API), today's tokens by model and the spend of the last 5-hour blocks.
- *   Ported from the aimonitor usage rail; unchanged since 0.2.
+ * - `usage/ccusage`: Claude Code, from its local transcripts: the limit
+ *   windows of a subscription (or spend against caps on the API), today's
+ *   tokens by model and the spend of the last 5-hour blocks. Counted here
+ *   incrementally as ccusage counts (`incremental.ts`), or by running
+ *   ccusage (`engine: 'ccusage'`). Same snapshot either way.
  * - `usage/accounts`: balances and spend from the providers' billing APIs
  *   with an API key: DeepSeek and Moonshot (Kimi), which serve mainland
  *   China, and OpenAI.
@@ -12,7 +13,8 @@
  *   Kimi CLI, Qwen Code, Gemini CLI…), one row each.
  */
 import { definePlugin, defineSource, defineWidget, t, type Localized } from '@kiosko/sdk';
-import { SPARK_BLOCKS, execRunner, readUsage, type UsageSnapshot } from './ccusage.ts';
+import { SPARK_BLOCKS, execRunner, type UsageSnapshot } from './ccusage.ts';
+import { readClaudeUsage } from './claude-source.ts';
 import { USAGE_SOURCE, drawBlocks, drawRail, level, railRatios, usageOf } from './draw.ts';
 import { accountsDemo, agentsDemo, usageMax } from './demo.ts';
 import { PROVIDERS, balanceLevel, createAccounts, type AccountsData } from './accounts.ts';
@@ -25,18 +27,50 @@ export type { AgentsSnapshot, AgentUsage } from './agents.ts';
 
 export const ccusageSource = defineSource({
   id: 'ccusage',
-  name: { en: 'Claude Code usage (ccusage)', es: 'Consumo de Claude Code (ccusage)', de: 'Claude-Code-Nutzung (ccusage)', 'zh-Hant': 'Claude Code 用量（ccusage）', 'zh-Hans': 'Claude Code 用量（ccusage）' },
+  name: { en: 'Claude Code usage', es: 'Consumo de Claude Code', de: 'Claude-Code-Nutzung', 'zh-Hant': 'Claude Code 用量', 'zh-Hans': 'Claude Code 用量' },
   description: {
-    en: 'Runs ccusage, every minute by default and never more often. Each run walks the whole Claude Code history (a few seconds of CPU).',
-    es: 'Ejecuta ccusage, cada minuto por defecto y nunca más a menudo. Cada pasada recorre todo el historial de Claude Code (unos segundos de CPU).',
-    de: 'Führt ccusage aus, standardmäßig jede Minute und nie öfter. Jeder Lauf geht den gesamten Claude-Code-Verlauf durch (ein paar Sekunden CPU).',
-    'zh-Hant': '執行 ccusage，預設每分鐘一次，且不會更頻繁。每次執行都會掃描完整的 Claude Code 歷史（耗費數秒 CPU）。',
-    'zh-Hans': '运行 ccusage，默认每分钟一次，且不会更频繁。每次运行都会遍历完整的 Claude Code 历史（耗费几秒 CPU）。',
+    en: 'Reads Claude Code’s transcripts itself, only what was added since the last look (every 30 s by default), and counts as ccusage does: the first look reads the last weeks once, after that it costs a few milliseconds. Only token counts, models, ids and times are read, never the conversation. It can also run ccusage instead, at most once a minute.',
+    es: 'Lee las transcripciones de Claude Code por su cuenta, solo lo añadido desde la última vez (cada 30 s por defecto), y cuenta como ccusage: la primera vez lee las últimas semanas, después cuesta unos milisegundos. Solo lee tokens, modelos, identificadores y horas, nunca la conversación. También puede ejecutar ccusage en su lugar, como mucho una vez por minuto.',
+    de: 'Liest die Transkripte von Claude Code selbst, nur was seit dem letzten Blick hinzugekommen ist (standardmäßig alle 30 s), und zählt wie ccusage: Der erste Blick liest einmal die letzten Wochen, danach kostet es ein paar Millisekunden. Gelesen werden nur Token-Zahlen, Modelle, IDs und Zeiten, nie das Gespräch. Kann stattdessen auch ccusage ausführen, höchstens einmal pro Minute.',
+    'zh-Hant': '自行讀取 Claude Code 的對話紀錄，只讀上次之後新增的部分（預設每 30 秒），計算方式與 ccusage 相同：第一次會讀過去幾週的紀錄，之後每次只需幾毫秒。只讀取 token 數、模型、ID 與時間，從不讀取對話內容。也可改為執行 ccusage，最多每分鐘一次。',
+    'zh-Hans': '自行读取 Claude Code 的对话记录，只读上次之后新增的部分（默认每 30 秒），计算方式与 ccusage 相同：第一次会读过去几周的记录，之后每次只需几毫秒。只读取 token 数、模型、ID 和时间，从不读取对话内容。也可改为运行 ccusage，最多每分钟一次。',
   },
   options: t.object({
+    engine: t.enum(['incremental', 'ccusage'] as const, {
+      default: 'incremental',
+      label: { en: 'How to count', es: 'Cómo contar', de: 'Wie zählen', 'zh-Hant': '計算方式', 'zh-Hans': '计算方式' },
+      labels: {
+        incremental: { en: 'Read the transcripts here, little by little', es: 'Leer aquí las transcripciones, poco a poco', de: 'Transkripte hier lesen, Stück für Stück', 'zh-Hant': '在此逐步讀取對話紀錄', 'zh-Hans': '在此逐步读取对话记录' },
+        ccusage: { en: 'Run ccusage (whole history, every minute)', es: 'Ejecutar ccusage (todo el historial, cada minuto)', de: 'ccusage ausführen (ganzer Verlauf, jede Minute)', 'zh-Hant': '執行 ccusage（完整歷史，每分鐘）', 'zh-Hans': '运行 ccusage（完整历史，每分钟）' },
+      },
+    }),
+    claudeDirs: t.list(t.string({ format: 'path', risk: 'path' }), {
+      advanced: true,
+      label: { en: 'Claude Code folders', es: 'Carpetas de Claude Code', de: 'Claude-Code-Ordner', 'zh-Hant': 'Claude Code 資料夾', 'zh-Hans': 'Claude Code 文件夹' },
+      help: {
+        en: 'Its config folders, if you use more than one (~/.claude, ~/.claude-work…). Empty: as ccusage, $CLAUDE_CONFIG_DIR, else ~/.config/claude and ~/.claude.',
+        es: 'Sus carpetas de configuración, si usas más de una (~/.claude, ~/.claude-trabajo…). Vacío: como ccusage, $CLAUDE_CONFIG_DIR y si no ~/.config/claude y ~/.claude.',
+        de: 'Seine Konfigurationsordner, falls du mehrere nutzt (~/.claude, ~/.claude-arbeit …). Leer: wie ccusage, $CLAUDE_CONFIG_DIR, sonst ~/.config/claude und ~/.claude.',
+        'zh-Hant': '它的設定資料夾（若你使用不只一個，例如 ~/.claude、~/.claude-work……）。留空：與 ccusage 相同，先用 $CLAUDE_CONFIG_DIR，否則用 ~/.config/claude 與 ~/.claude。',
+        'zh-Hans': '它的配置文件夹（如果你使用不止一个，例如 ~/.claude、~/.claude-work……）。留空：与 ccusage 相同，先用 $CLAUDE_CONFIG_DIR，否则用 ~/.config/claude 和 ~/.claude。',
+      },
+    }),
+    verify: t.boolean({
+      default: false,
+      advanced: true,
+      label: { en: 'Check against ccusage daily', es: 'Comprobar con ccusage cada día', de: 'Täglich mit ccusage abgleichen', 'zh-Hant': '每天與 ccusage 核對', 'zh-Hans': '每天与 ccusage 核对' },
+      help: {
+        en: 'Once a day, runs ccusage for the last week and writes in the log any day that differs. Needs ccusage.',
+        es: 'Una vez al día ejecuta ccusage sobre la última semana y anota en el registro cualquier día que no cuadre. Necesita ccusage.',
+        de: 'Führt einmal am Tag ccusage für die letzte Woche aus und schreibt jeden abweichenden Tag ins Protokoll. Braucht ccusage.',
+        'zh-Hant': '每天執行一次 ccusage 核對過去一週，若有不一致的日子會寫入記錄。需要 ccusage。',
+        'zh-Hans': '每天运行一次 ccusage 核对过去一周，如有不一致的日子会写入日志。需要 ccusage。',
+      },
+    }),
     bin: t.string({
       default: 'ccusage',
       risk: 'exec',
+      advanced: true,
       label: { en: 'ccusage command', es: 'Comando de ccusage', de: 'ccusage-Befehl', 'zh-Hant': 'ccusage 指令', 'zh-Hans': 'ccusage 命令' },
       help: { en: 'Looked up in PATH unless it is a full path. May carry arguments, e.g. "npx ccusage".', es: 'Se busca en el PATH salvo que sea una ruta completa. Puede llevar argumentos, p. ej. "npx ccusage".', de: 'Wird im PATH gesucht, sofern es kein vollständiger Pfad ist. Darf Argumente enthalten, z. B. „npx ccusage“.', 'zh-Hant': '除非是完整路徑，否則會在 PATH 中尋找。可帶參數，例如「npx ccusage」。', 'zh-Hans': '除非是完整路径，否则在 PATH 中查找。可带参数，例如“npx ccusage”。' },
     }),
@@ -56,21 +90,21 @@ export const ccusageSource = defineSource({
         advanced: true,
         label: { en: 'Calibration (subscription)', es: 'Calibración (suscripción)', de: 'Kalibrierung (Abo)', 'zh-Hant': '校準（訂閱）', 'zh-Hans': '校准（订阅）' },
         help: {
-          en: 'ccusage doesn’t know your plan’s limit, so a full bar is your own busiest block or week.',
-          es: 'ccusage no conoce el límite del plan, así que la barra llena es tu bloque o semana más cargados.',
-          de: 'ccusage kennt das Limit deines Tarifs nicht, daher ist ein voller Balken dein eigener intensivster Block bzw. deine intensivste Woche.',
-          'zh-Hant': 'ccusage 不知道你方案的限額，因此滿格代表你自己用量最高的區塊或週。',
-          'zh-Hans': 'ccusage 不知道你套餐的限额，因此满条代表你自己用量最高的区块或周。',
+          en: 'The transcripts don’t say your plan’s limit, so a full bar is your own busiest block or week.',
+          es: 'Las transcripciones no dicen el límite del plan, así que la barra llena es tu bloque o semana más cargados.',
+          de: 'Die Transkripte nennen das Limit deines Tarifs nicht, daher ist ein voller Balken dein eigener intensivster Block bzw. deine intensivste Woche.',
+          'zh-Hant': '對話紀錄不會顯示你方案的限額，因此滿格代表你自己用量最高的區塊或週。',
+          'zh-Hans': '对话记录不会显示你套餐的限额，因此满条代表你自己用量最高的区块或周。',
         },
       },
     ),
   }),
-  intervalMs: 60_000,
-  // Three ccusage runs of a few seconds of CPU each: faster than this, the panel would cost more than the usage it shows.
-  minIntervalMs: 60_000,
-  // Each run gives up after 30 s on its own.
+  // A pass stats the transcripts and reads what was added: milliseconds. With `engine: ccusage` it runs ccusage at most once a minute whatever this says.
+  intervalMs: 30_000,
+  minIntervalMs: 15_000,
+  // The first read goes through the last weeks of history (a few seconds; it carries on past a timeout and the next read picks it up).
   timeoutMs: 120_000,
-  read: (ctx): Promise<UsageSnapshot> => readUsage(ctx.options, execRunner(ctx.options.bin, ctx.signal), Date.now(), ctx.log),
+  read: (ctx): Promise<UsageSnapshot> => readClaudeUsage(ctx.options, ctx, Date.now()),
   demo: ({ now }) => usageMax(now),
 });
 
@@ -364,10 +398,16 @@ export const agentsWidget = defineWidget({
 export default definePlugin({
   id: 'usage',
   name: { en: 'AI usage', es: 'Consumo de IA', de: 'KI-Nutzung', 'zh-Hant': 'AI 用量', 'zh-Hans': 'AI 用量' },
-  version: '0.3.1',
+  version: '0.4.0',
   languages: ['en', 'es', 'de', 'zh-Hant', 'zh-Hans'],
   sdk: '^0.2.0',
-  permissions: { exec: ['ccusage'], network: [...new Set(Object.values(PROVIDERS).flatMap((p) => p.hosts))] },
+  permissions: {
+    exec: ['ccusage'],
+    network: [...new Set(Object.values(PROVIDERS).flatMap((p) => p.hosts))],
+    // Claude Code's transcripts (token counts, models, ids and times only), wherever its config folders are.
+    files: ['~/.claude/projects', '~/.config/claude/projects', 'user'],
+    env: ['CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME'],
+  },
   description: {
     en: 'What your AI costs: DeepSeek and Kimi balances, OpenAI spend, and the coding agents on this machine (Claude Code, Codex, Kimi CLI, Qwen Code…) from ccusage.',
     es: 'Lo que te cuesta la IA: saldo de DeepSeek y Kimi, gasto de OpenAI y los agentes de programación de esta máquina (Claude Code, Codex, Kimi CLI, Qwen Code…) según ccusage.',
