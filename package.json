@@ -1,7 +1,7 @@
 {
   "name": "kiosko-plugin-usage",
-  "version": "0.3.1",
-  "description": "AI usage on a Kiosko panel: DeepSeek and Kimi balances, OpenAI spend, and coding agents (Claude Code, Codex, Kimi CLI, Qwen Code…) from ccusage.",
+  "version": "0.4.0",
+  "description": "AI usage on a Kiosko panel: DeepSeek and Kimi balances, OpenAI spend, Claude Code counted incrementally, and coding agents (Codex, Kimi CLI, Qwen Code…) from ccusage.",
   "type": "module",
   "license": "MIT",
   "author": "Loksly <info@kioskolcd.dev> (https://kioskolcd.dev)",
@@ -44,7 +44,8 @@
     "docs",
     "kiosko-manifest.json",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=22.18"
@@ -53,7 +54,9 @@
     "build": "node build.mjs",
     "test": "node --conditions=source --test \"src/**/*.test.ts\"",
     "check": "tsc -p tsconfig.json",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "prices": "node scripts/claude-prices.mjs",
+    "fixtures": "node scripts/make-fixtures.mjs"
   },
   "peerDependencies": {
     "@kiosko/sdk": "^0.2.0"

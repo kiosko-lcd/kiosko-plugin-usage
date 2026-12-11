@@ -82,7 +82,8 @@ test('config from 0.2 keeps working: the ccusage source and its options are unch
   const old = { bin: 'npx ccusage', mode: 'api', dailyCap: 30, monthlyCap: 500, calibration: { metric: 'tokens', lookbackDays: 14, percentile: 90 } };
   const v = validate(ccusageSource.options!, old);
   assert.deepEqual(v.issues, []);
-  assert.deepEqual(v.value, old);
+  // 0.4 adds how to count (incremental by default), the folders and the daily check.
+  assert.deepEqual(v.value, { ...old, engine: 'incremental', claudeDirs: [], verify: false });
   // Widgets placed with 0.2 keep their type and options.
   assert.deepEqual(plugin.widgets!.slice(0, 2).map((w) => w.id), ['rail', 'blocks']);
   assert.deepEqual(validate(plugin.widgets![0]!.options!, { bars: 1, models: 2, warn: 50, alert: 90 }).issues, []);

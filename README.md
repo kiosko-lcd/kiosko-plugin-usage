@@ -1,6 +1,6 @@
 # kiosko-plugin-usage
 
-What your AI costs: DeepSeek and Kimi balances, OpenAI spend, and the coding agents on this machine (Claude Code, Codex, Kimi CLI, Qwen Code…) from ccusage.
+What your AI costs: DeepSeek and Kimi balances, OpenAI spend, Claude Code's usage counted on this machine as ccusage counts it, and every coding agent (Codex, Kimi CLI, Qwen Code…) from ccusage.
 
 A plugin for [Kiosko](https://github.com/kiosko-lcd/kiosko), the widget mosaic for small USB LCD panels.
 
@@ -18,13 +18,16 @@ npm install --prefix ~/.config/kiosko/plugins kiosko-plugin-usage
 
 ## Requirements
 
-- For `usage/ccusage` and `usage/agents`: [`ccusage`](https://github.com/ccusage/ccusage) on the `PATH` (`npm install -g ccusage`); `usage/agents` needs ccusage 20 or newer.
+- For `usage/ccusage`: nothing; it reads Claude Code's transcripts (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`). [`ccusage`](https://github.com/ccusage/ccusage) only if you choose *Run ccusage* or *Check against ccusage daily*.
+- For `usage/agents`: [`ccusage`](https://github.com/ccusage/ccusage) 20 or newer on the `PATH` (`npm install -g ccusage`).
 - For `usage/accounts`: an API key of each provider you want to see (see *Providers* below). Nothing is asked of a provider without a key.
 
 ## What it does on your machine
 
 - **Internet**: contacts `api.deepseek.com`, `api.moonshot.cn`, `api.moonshot.ai`, `api.openai.com`.
-- **Runs**: `ccusage`.
+- **Reads**: Claude Code's transcripts (token counts, models, ids and times only), in `~/.claude/projects`, `~/.config/claude/projects` or the folders you choose.
+- **Environment**: `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`.
+- **Runs**: `ccusage`, for `usage/agents` (and for `usage/ccusage` only if you ask).
 
 ## Widgets
 
@@ -92,12 +95,15 @@ Uses: `usage/agents`.
 
 ## Data sources
 
-### Claude Code usage (ccusage) — `usage/ccusage`
+### Claude Code usage — `usage/ccusage`
 
-Runs ccusage, every minute by default and never more often. Each run walks the whole Claude Code history (a few seconds of CPU). Read every 1 min while a widget uses it. Options are set once in Kiosko → Settings → Data sources.
+Reads Claude Code’s transcripts itself, only what was added since the last look (every 30 s by default), and counts as ccusage does: the first look reads the last weeks once, after that it costs a few milliseconds. Only token counts, models, ids and times are read, never the conversation. It can also run ccusage instead, at most once a minute. Read every 30 s while a widget uses it. See *How `usage/ccusage` counts* below. Options are set once in Kiosko → Settings → Data sources.
 
 | Option | Type | Default | |
 |---|---|---|---|
+| `engine` | `incremental` \| `ccusage` | `"incremental"` | How to count |
+| `claudeDirs` | list | `[]` | Claude Code folders. Its config folders, if you use more than one (~/.claude, ~/.claude-work…). Empty: as ccusage, $CLAUDE_CONFIG_DIR, else ~/.config/claude and ~/.claude. |
+| `verify` | boolean | `false` | Check against ccusage daily. Once a day, runs ccusage for the last week and writes in the log any day that differs. Needs ccusage. |
 | `bin` | string | `"ccusage"` | ccusage command. Looked up in PATH unless it is a full path. May carry arguments, e.g. "npx ccusage". |
 | `mode` | `max` \| `api` | `"max"` | Plan |
 | `dailyCap` | number | `25` | Daily cap (API) |
@@ -135,7 +141,7 @@ Three sources, each optional: place only the widgets you want, and fill in only 
 
 | Source | What it reads | Where | Mainland China |
 |---|---|---|---|
-| `usage/ccusage` | Claude Code from its local logs, through ccusage: limit windows or spend against caps, tokens by model, 5-hour blocks | this machine | — (Claude is not offered there) |
+| `usage/ccusage` | Claude Code from its local transcripts, read little by little and counted as ccusage does (or by running ccusage): limit windows or spend against caps, tokens by model, 5-hour blocks | this machine | — (Claude is not offered there) |
 | `usage/agents` | every coding agent ccusage finds on this machine: Claude Code, Codex, **Kimi CLI**, **Qwen Code**, Gemini CLI, OpenCode, Copilot CLI… | this machine | yes (Kimi CLI, Qwen Code; turn on *Offline prices* if GitHub is slow or blocked) |
 | `usage/accounts` | balances and spend from each provider's billing API, with your key | the provider | yes (DeepSeek, Kimi on platform.kimi.com) |
 
@@ -146,6 +152,18 @@ Kiosko → Settings → Data sources → *AI accounts*. Keys are stored as secre
 - **DeepSeek** — [platform.deepseek.com](https://platform.deepseek.com) → *API keys*. One platform for mainland China and abroad; the balance is in CNY or USD, as topped up. API: [`GET /user/balance`](https://api-docs.deepseek.com/api/get-user-balance).
 - **Kimi (Moonshot AI)** — mainland China: [platform.kimi.com](https://platform.kimi.com) (balance in CNY); international: [platform.kimi.ai](https://platform.kimi.ai) (USD). Pick the matching *Platform*: a key only works on its own. API: [`GET /v1/users/me/balance`](https://platform.kimi.com/docs/api/balance).
 - **OpenAI** — an organization **Admin key** ([platform.openai.com](https://platform.openai.com) → Settings → Organization → Admin keys; a project key is refused). Shows this month's spend (UTC days) against an optional budget, and today's tokens by model. There is no API for the prepaid credit balance. APIs: [costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs), [completions usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions).
+
+### How `usage/ccusage` counts
+
+With the default *How to count* (`incremental`), the plugin reads Claude Code's transcripts itself and never runs ccusage:
+
+- **Same numbers as ccusage.** Which lines count, the de-duplication of streamed and replayed messages, the 5-hour blocks, local days and the prices follow ccusage 20.0.48 (MIT; see `NOTICE`). Prices come from a table shipped with the plugin (`src/claude-prices.json`, generated by running ccusage on probe transcripts, `npm run prices`): nothing is downloaded while reading.
+- **Little by little.** Every 30 s it looks at the files' size and date and reads only the lines added since last time (a few milliseconds). The first look reads the files touched in the window it needs (this month, this week and *Days of history*): some seconds of one core, once. A line still being written waits for the next look.
+- **What it keeps.** In the plugin's data folder (about 1 MB for a busy month): how far it read in each file, totals per day, model and 5-hour block, and short hashes of message ids to avoid counting a message twice. Nothing of the conversation is read or kept: only times, models, token counts, ids and costs.
+- **What it doesn't undo.** A deleted transcript keeps its tokens in the totals; a file that shrinks or is replaced is read again from the start, without counting twice.
+- **One known difference with ccusage itself:** ccusage's `daily` drops a side-question (`/btw`) replay of an earlier message, while its `weekly` and `blocks` count it again when the replay carries another request id and time. This plugin counts like `daily` everywhere, so its weeks and blocks can be lower than ccusage's `weekly`/`blocks` and equal to the sum of its days.
+- *Check against ccusage daily* (`verify`, off by default) runs ccusage once a day and writes in Kiosko's log any past day that differs by more than 0.5 %.
+- Several Claude Code config folders (`CLAUDE_CONFIG_DIR=a,b`, or `~/.claude` and `~/.claude-work`): list them in *Claude Code folders*. Kiosko started as a service may not see your shell's `CLAUDE_CONFIG_DIR`.
 
 ### Not included, and why
 

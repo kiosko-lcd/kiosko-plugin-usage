@@ -92,6 +92,12 @@ export interface UsageSnapshot {
 
 export interface UsageOptions {
   bin: string;
+  /** `incremental`: this plugin reads the transcripts itself (`incremental.ts`); `ccusage`: runs it. Default incremental. */
+  engine?: 'incremental' | 'ccusage';
+  /** Claude Code's config folders; empty: ccusage's rule (`claudeConfigDirs`). */
+  claudeDirs?: string[];
+  /** Incremental: compare with ccusage once a day and log the difference. */
+  verify?: boolean;
   mode: 'max' | 'api';
   dailyCap: number;
   monthlyCap: number;
@@ -217,14 +223,14 @@ export function buildSnapshot(r: Reports, o: UsageOptions, now: number): UsageSn
 /** Runs `ccusage <args> --json` and parses it. */
 export type Run = (args: string[]) => Promise<unknown>;
 
-/** The real runner: `bin` may carry arguments (`npx ccusage`). */
-export function execRunner(bin: string, signal?: AbortSignal): Run {
+/** The real runner: `bin` may carry arguments (`npx ccusage`); `env` is added to the environment. */
+export function execRunner(bin: string, signal?: AbortSignal, env?: Record<string, string>): Run {
   const [cmd = 'ccusage', ...pre] = bin.trim().split(/\s+/).filter(Boolean);
   return (args) =>
     new Promise((resolve, reject) => {
       // On Windows `ccusage` and `npx` are .cmd shims, which execFile can't run by itself.
       const c = commandFor(cmd, [...pre, ...args]);
-      execFile(c.file, c.args, { timeout: 30_000, maxBuffer: 32 * 1024 * 1024, signal, windowsHide: true, ...(c.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, (err, stdout) => {
+      execFile(c.file, c.args, { timeout: 30_000, maxBuffer: 32 * 1024 * 1024, signal, windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}), ...(c.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, (err, stdout) => {
         if (err) return reject(err);
         try {
           resolve(JSON.parse(stdout));
