@@ -5,7 +5,7 @@
 process.env.TZ = 'Europe/Madrid';
 
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -144,9 +144,11 @@ test('a transcript replaced, shrunk or deleted: totals never go down, nothing co
     await e.update(NOW);
     // Replaced by a copy of itself (new inode): read again, all duplicates.
     const p = join(dir, A);
+    // Written aside and renamed over it, so the new file has a new inode even on file
+    // systems that hand a freed inode straight back (unlink + write may keep the number).
     const body = readFileSync(p);
-    unlinkSync(p);
-    writeFileSync(p, body);
+    writeFileSync(`${p}.new`, body);
+    renameSync(`${p}.new`, p);
     const s = await e.update(NOW + 30_000);
     assert.equal(s.read, 1);
     assert.equal(s.records, 0);
