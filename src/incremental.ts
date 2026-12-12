@@ -42,7 +42,8 @@ export const HOT_MS = 2 * HOUR;
 /** Bump to throw away states written by an incompatible engine. */
 const ENGINE = 1;
 const CHUNK = 256 * 1024;
-const MARKER = Buffer.from(USAGE_MARKER);
+// Bytes, not a Buffer: this module is loaded by the browser demo too, where there is no Buffer (Buffer.indexOf takes a Uint8Array).
+const MARKER = new TextEncoder().encode(USAGE_MARKER);
 const NL = 0x0a;
 
 // ---------------------------------------------------------------- calendar
