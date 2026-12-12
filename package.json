@@ -1,6 +1,6 @@
 {
   "name": "kiosko-plugin-usage",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "AI usage on a Kiosko panel: DeepSeek and Kimi balances, OpenAI spend, Claude Code counted incrementally, and coding agents (Codex, Kimi CLI, Qwen Code…) from ccusage.",
   "type": "module",
   "license": "MIT",
