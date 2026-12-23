@@ -5,7 +5,7 @@
  */
 import type { Graphics, Localized, RenderContext } from '@kiosko/sdk';
 import { balanceLevel, type Account, type AccountError, type AccountsData, type ProviderId } from './account.ts';
-import type { AgentsSnapshot } from './agents.ts';
+import type { AgentUsage, AgentsSnapshot } from './agents.ts';
 import { currency, tokens } from './format.ts';
 
 type Ctx = Pick<RenderContext<unknown, unknown>, 'box' | 'theme' | 'kit' | 'now' | 't' | 'sources' | 'fmt' | 'locale'>;
@@ -225,7 +225,19 @@ export function drawSummary(g: Graphics, ctx: Ctx): void {
     quiet(g, ctx, ATEXT.noAccounts);
     return;
   }
-  const rowH = clamp(box.h / accounts.length, MIN_PX * 1.5, 48);
+  const each = box.h / accounts.length;
+  if (each >= 64 && each > box.w * 0.26) {
+    drawStacked(g, ctx, accounts, Math.min(each, box.w * 0.6));
+    return;
+  }
+  // As tall as the tile lets them, while the name, the state word and the figure still fit in a line.
+  const em = Math.max(...accounts.map((a) => {
+    const head = headline(a);
+    const width = (text: string, size: number, family: string) => kit.measureTracked(g, text, { size, family }) / 100;
+    const note = head ? stateOf(ctx, a).note : null;
+    return 1.8 + width(t(PROVIDER_NAMES[a.provider]), 100, theme.fonts.sansBold) + (note ? width(note, 80, theme.fonts.sans) : 0) + (head ? width(currency(head.value, head.currency, ctx.locale), 100, theme.fonts.monoBold) : 4);
+  }));
+  const rowH = clamp(each, MIN_PX * 1.5, Math.max(48, box.w / em / 0.56));
   const shown = Math.max(1, Math.min(accounts.length, Math.floor(box.h / rowH)));
   const size = px(rowH * 0.56);
   accounts.slice(0, shown).forEach((a, i) => {
@@ -250,6 +262,32 @@ export function drawSummary(g: Graphics, ctx: Ctx): void {
   });
 }
 
+/** The summary in a square or a column: the name over a big figure, and what it is made of under it. */
+function drawStacked(g: Graphics, ctx: Ctx, accounts: Account[], rowH: number): void {
+  const { box, kit, theme, t } = ctx;
+  const c = theme.colors;
+  const small = px(rowH * 0.17);
+  const figures = accounts.map((a) => ({ a, st: stateOf(ctx, a), head: headline(a) })).map((r) => ({ ...r, text: r.head ? currency(r.head.value, r.head.currency, ctx.locale) : '—' }));
+  // One size for all the figures: the longest decides.
+  const big = Math.min(...figures.map((f) => kit.fitSize(g, f.text, box.w, { size: Math.round(rowH * 0.42), family: theme.fonts.monoBold }, MIN_PX)));
+  figures.forEach(({ a, st, head, text }, i) => {
+    let y = box.y + i * rowH + small;
+    const nameOpts = { size: small, family: theme.fonts.sansBold, color: c.inkDim };
+    const name = t(PROVIDER_NAMES[a.provider]);
+    const noteRoom = box.w - kit.measureTracked(g, name, nameOpts) - small * 0.6;
+    if (st.note) kit.drawTracked(g, st.note, box.x + box.w, y, { ...nameOpts, size: kit.fitSize(g, st.note, noteRoom, nameOpts, MIN_PX), color: st.color, align: 'right' });
+    kit.drawTracked(g, name, box.x, y, nameOpts);
+    y += Math.round(big * 0.95);
+    kit.drawTracked(g, text, box.x, y, { size: big, family: theme.fonts.monoBold, color: st.color });
+    if (!head) return;
+    const o = { size: px(small * 0.82), family: theme.fonts.sans, color: c.inkFaint };
+    const line = [t(head.label), detail(ctx, a)].filter(Boolean).join(' · ');
+    // Smaller before cut.
+    const size = kit.fitSize(g, line, box.w, o, px(o.size * 0.65));
+    kit.drawClipped(g, line, box.x, y + Math.round(o.size * 1.4), box.w, { ...o, size });
+  });
+}
+
 export interface AgentsWidgetOptions {
   models: number;
   month: boolean;
@@ -264,8 +302,60 @@ export function drawAgents(g: Graphics, ctx: Ctx, o: AgentsWidgetOptions): void 
     quiet(g, ctx, ATEXT.noAgents);
     return;
   }
-  const usd = (v: number) => currency(v, 'USD', ctx.locale);
-  const s = clamp(Math.min(box.w / 420, box.h / 220), 0.6, 1.8);
+  const models = d.byModel.slice(0, o.models);
+  const s = clamp(Math.min(box.w / 420, box.h / 220), 0.6, 4);
+  // A bar: the models next to the table, not under it, and both as tall as it is.
+  if (models.length && box.w >= box.h * 3 && box.w >= 600) {
+    const gap = Math.round(box.w * 0.04);
+    const left = Math.round((box.w - gap) * 0.62);
+    const side = { x: box.x + left + gap, y: box.y, w: box.w - left - gap, h: box.h };
+    const scale = clamp(Math.min(left / 420, box.h / (24 + 29 * d.agents.length)), s, 4);
+    drawAgentTable(g, { ...ctx, box: { ...box, w: left } }, d, o, scale);
+    g.fillStyle = c.surfaceEdge;
+    g.fillRect(Math.round(side.x - gap / 2), box.y, 1, box.h);
+    drawAgentModels(g, ctx, models, side, clamp(Math.min(side.w / 280, box.h / (22 + 21 * models.length)), s, scale * 1.1));
+    return;
+  }
+  // A square or a column: two lines per agent, twice the size of the table's.
+  const lines = d.agents.length * 2.8 + (models.length ? 1.3 + models.length : 0);
+  const size = Math.min(box.w / 12, box.h / lines);
+  if (box.h >= box.w * 0.8 && size >= 18 * s * 1.15) {
+    const rowH = Math.min(size * 3.4, (box.h - (lines - d.agents.length * 2.8) * size) / d.agents.length);
+    d.agents.forEach((a, i) => drawAgentRow(g, ctx, a, box.y + i * rowH, size, o.month));
+    const y = box.y + d.agents.length * rowH;
+    if (models.length) drawAgentModels(g, ctx, models, { ...box, y, h: box.y + box.h - y }, size / 21);
+    return;
+  }
+  const { y, whole } = drawAgentTable(g, ctx, d, o, s);
+  // Today's models, as many as fit under the table.
+  const mh = Math.round(px(14 * s) * 1.5);
+  if (models.length && whole && y + mh * 2 <= box.y + box.h) drawAgentModels(g, ctx, models, { ...box, y: y + Math.round(mh * 1.25) - px(14 * s), h: box.y + box.h - y - Math.round(mh * 1.25) + px(14 * s) }, s);
+}
+
+const usdOf = (ctx: Ctx) => (v: number) => currency(v, 'USD', ctx.locale);
+
+/** One agent in two lines: its name and today's cost, then its tokens and the month's cost. */
+function drawAgentRow(g: Graphics, ctx: Ctx, a: AgentUsage, top: number, size: number, month: boolean): void {
+  const { box, kit, theme, t } = ctx;
+  const c = theme.colors;
+  const usd = usdOf(ctx);
+  const main = { size: px(size), family: theme.fonts.sansBold, color: c.ink };
+  const sub = { size: px(size * 0.66), family: theme.fonts.sans, color: c.inkDim };
+  const y1 = top + main.size;
+  const y2 = y1 + Math.round(size * 0.95);
+  const cw = kit.drawTracked(g, usd(a.costToday), box.x + box.w, y1, { ...main, family: theme.fonts.monoBold, color: a.costToday > 0 ? c.ink : c.inkFaint, align: 'right' });
+  kit.drawClipped(g, agentName(a.id), box.x, y1, Math.max(0, box.w - cw - size * 0.5), main);
+  const mw = month ? kit.drawTracked(g, `${t(ATEXT.costMonth)} ${usd(a.costMonth)}`, box.x + box.w, y2, { ...sub, align: 'right' }) : 0;
+  const room = Math.max(0, box.w - mw - size * 0.5);
+  const whole = `${t(ATEXT.tokensToday)} ${tokens(a.tokensToday)}`;
+  kit.drawClipped(g, kit.measureTracked(g, whole, sub) <= room ? whole : tokens(a.tokensToday), box.x, y2, room, sub);
+}
+
+/** The table of agents. Returns where it ends and whether every agent fitted. */
+function drawAgentTable(g: Graphics, ctx: Ctx, d: AgentsSnapshot, o: AgentsWidgetOptions, s: number): { y: number; whole: boolean } {
+  const { box, kit, theme, t } = ctx;
+  const c = theme.colors;
+  const usd = usdOf(ctx);
   const head = px(13 * s);
   const size = px(18 * s);
   const rowH = Math.round(size * 1.6);
@@ -300,15 +390,19 @@ export function drawAgents(g: Graphics, ctx: Ctx, o: AgentsWidgetOptions): void 
     if (showTokens) kit.drawTracked(g, tokens(a.tokensToday), xTok, base, { size, family: theme.fonts.mono, color: c.inkDim, align: 'right' });
     kit.drawClipped(g, agentName(a.id), box.x, base, Math.max(0, nameW - 8 * s), { size, family: theme.fonts.sansBold, color: c.ink });
   }
-  // Today's models, as many as fit under the table.
+  return { y, whole: shown === d.agents.length };
+}
+
+/** Today's models under their heading, as many as fit in `box`. */
+function drawAgentModels(g: Graphics, ctx: Ctx, models: AgentsSnapshot['byModel'], box: Ctx['box'], s: number): void {
+  const { kit, theme, t } = ctx;
+  const c = theme.colors;
   const small = px(14 * s);
   const mh = Math.round(small * 1.5);
-  const models = d.byModel.slice(0, o.models);
-  if (!models.length || shown < d.agents.length || y + mh * 2 > bottom) return;
-  y += Math.round(mh * 1.25);
+  let y = box.y + small;
   kit.drawClipped(g, t(ATEXT.models), box.x, y, box.w, { size: small, family: theme.fonts.sansBold, color: c.inkFaint });
   for (const m of models) {
-    if (y + mh > bottom) break;
+    if (y + mh > box.y + box.h) break;
     y += mh;
     const tw = kit.drawTracked(g, tokens(m.tokens), box.x + box.w, y, { size: small, family: theme.fonts.mono, color: c.inkDim, align: 'right' });
     kit.drawClipped(g, `${m.model}  ·  ${agentName(m.agent)}`, box.x, y, Math.max(0, box.w - tw - 10 * s), { size: small, family: theme.fonts.mono, color: c.inkDim });

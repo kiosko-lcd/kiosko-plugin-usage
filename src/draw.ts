@@ -73,15 +73,17 @@ interface Bar {
   note: string | null;
 }
 
-/** Label and figure, then the bar, then an optional note. Returns the next y. */
-function drawBar(g: Graphics, ctx: Ctx, x: number, y: number, w: number, bar: Bar, color: string, s: number): number {
+/** Label and figure, then the bar, then an optional note, `k` times as tall in a column with room to spare. Returns the next y. */
+function drawBar(g: Graphics, ctx: Ctx, x: number, y: number, w: number, bar: Bar, color: string, s: number, k = 1): number {
   const { kit, theme } = ctx;
   const c = theme.colors;
-  const right = kit.drawTracked(g, bar.right, x + w, y, { size: Math.round(20 * s), family: theme.fonts.monoBold, color, align: 'right' });
-  const labelOpts = { size: Math.round(18 * s), family: theme.fonts.sansBold, tracking: 3 * s, smallCaps: true, color: c.inkDim };
+  const right = kit.drawTracked(g, bar.right, x + w, y, { size: Math.round(20 * s * k), family: theme.fonts.monoBold, color, align: 'right' });
+  // The words are as wide as the column lets them: they grow less than the figure.
+  const ks = Math.min(k, 1.35);
+  const labelOpts = { size: Math.round(18 * s * ks), family: theme.fonts.sansBold, tracking: 3 * s, smallCaps: true, color: c.inkDim };
   kit.drawClipped(g, bar.label, x, y, Math.max(0, w - right - 10 * s), labelOpts);
-  const barY = Math.round(y + 12 * s);
-  const barH = Math.round(16 * s);
+  const barY = Math.round(y + 12 * s * k);
+  const barH = Math.round(16 * s * k);
   g.fillStyle = c.bg;
   g.fillRect(x, barY, w, barH);
   g.fillStyle = color;
@@ -89,12 +91,12 @@ function drawBar(g: Graphics, ctx: Ctx, x: number, y: number, w: number, bar: Ba
   g.strokeStyle = c.surfaceEdge;
   g.lineWidth = 1;
   g.strokeRect(x + 0.5, barY + 0.5, w - 1, barH - 1);
-  let next = barY + barH + 20 * s;
+  let next = barY + barH + 20 * s * ks;
   if (bar.note) {
-    kit.drawClipped(g, bar.note, x, next, w, { size: Math.max(9, Math.round(14 * s)), family: theme.fonts.mono, color: c.inkFaint });
-    next += 14 * s;
+    kit.drawClipped(g, bar.note, x, next, w, { size: Math.max(9, Math.round(14 * s * ks)), family: theme.fonts.mono, color: c.inkFaint });
+    next += 14 * s * ks;
   }
-  return next + 20 * s;
+  return next + 20 * s * k;
 }
 
 function barsOf(ctx: Ctx, u: UsageSnapshot): Bar[] {
@@ -136,7 +138,7 @@ export interface RailOptions extends Thresholds {
 export function drawRail(g: Graphics, ctx: Ctx, o: RailOptions): void {
   const { box, theme } = ctx;
   const c = theme.colors;
-  const s = clamp(Math.min(box.w / 356, box.h / 300), 0.55, 1.6);
+  let s = clamp(Math.min(box.w / 356, box.h / 300), 0.55, 1.6);
   const u = usageOf(ctx.sources);
   const bars = u ? barsOf(ctx, u).slice(0, o.bars) : [];
   if (!u || (u.stale && !bars.length && !u.tokensToday)) {
@@ -144,10 +146,14 @@ export function drawRail(g: Graphics, ctx: Ctx, o: RailOptions): void {
     return;
   }
   const colorOf = (r: number) => ({ alert: c.alert, warn: c.warn, info: c.info })[level(r, o)];
-  const top = box.y + Math.round(16 * s);
   const models = Math.min(o.models, u.byModel?.length ?? 0);
 
-  if (box.w >= 620 * s) {
+  // Side by side, the taller column sets the scale.
+  const wide = Math.min(box.w / 620, box.h / Math.max(bars.length * BAR_SLOT_WITH_NOTE, 48 + 22 * models));
+  const isWide = box.w >= 620 * s && box.w > box.h;
+  if (isWide) s = clamp(wide, s, 4);
+  const top = box.y + Math.round(16 * s);
+  if (isWide) {
     // Wide: bars on the left, tokens on the right, a rule between them.
     const gapW = Math.round(36 * s);
     const leftW = Math.round((box.w - gapW) * 0.6);
@@ -180,9 +186,12 @@ export function drawRail(g: Graphics, ctx: Ctx, o: RailOptions): void {
     else if (rows > 0) rows--;
     else break;
   }
-  let cy = top;
-  for (const bar of bars.slice(0, shown)) cy = drawBar(g, ctx, box.x, cy, box.w, { ...bar, note: notes ? bar.note : null }, colorOf(bar.ratio), s);
-  const footerTop = box.y + box.h - footerH();
+  // In a column the bars grow into the empty middle, and the tokens follow them.
+  const k = clamp((box.y + box.h - footerH() - top) / Math.max(1, barsH()) / 1.6, 1, 3);
+  let cy = box.y + Math.round(16 * s * k);
+  for (const bar of bars.slice(0, shown)) cy = drawBar(g, ctx, box.x, cy, box.w, { ...bar, note: notes ? bar.note : null }, colorOf(bar.ratio), s, k);
+  const bottom = box.y + box.h - footerH();
+  const footerTop = k > 1 ? Math.min(bottom, cy) : bottom;
   if (footerTop >= cy - 20 * s) {
     hairline(g, box.x, footerTop, box.w, c.surfaceEdge);
     drawTokens(g, ctx, u, box.x, footerTop + 26 * s, box.w, rows, s);

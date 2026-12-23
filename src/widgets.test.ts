@@ -130,3 +130,11 @@ test('empty: each widget passes its turn only when its source delivered nothing 
   assert.equal(empty(agentsWidget, agents({ agents: [] })), true, 'agents: no agent used');
   assert.equal(empty(agentsWidget, agents({})), true, 'agents: an empty object');
 });
+
+test('in a square, the summary says what each figure is made of, and the agents take two lines each', () => {
+  const summary = (size: [number, number]) => paint(summaryWidget, { 'usage/accounts': accountsDemo(now, 'en') }, size, 'en').map((t) => t.text);
+  for (const t of ['$42.10', 'running low', 'Balance · topped up $18.20']) assert.ok(summary([440, 400]).includes(t), `${t} in ${summary([440, 400]).join(' | ')}`);
+  assert.ok(!summary([360, 100]).includes('Balance · topped up $18.20'), 'one line each at the usual size');
+  const agents = paint(agentsWidget, { 'usage/agents': agentsDemo(now, 'en') }, [440, 400], 'en').map((t) => t.text);
+  for (const t of ['Claude Code', '$11.40', 'Month $268.00', 'Models today']) assert.ok(agents.includes(t), `${t} in ${agents.join(' | ')}`);
+});
